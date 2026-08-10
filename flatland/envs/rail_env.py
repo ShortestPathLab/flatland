@@ -2,7 +2,8 @@
 Definition of the RailEnv environment.
 """
 import random
-# TODO:  _ this is a global method --> utils or remove later
+import sys
+# TODO: this is a global method, move it to utils or remove it later
 from enum import IntEnum
 from typing import List, NamedTuple, Optional, Dict, Tuple
 import pickle
@@ -1103,19 +1104,23 @@ class RailEnv(Environment):
         return Grid4Transitions.get_entry_directions(self.rail.get_full_transitions(row, col))
 
     def read_deadlines(self, filename) -> List[Optional[int]]:
+        """Load one deadline per agent from a .ddl file."""
         try:
-            "reading deadline..."
             with open(filename, 'rb') as handle:
                 list_of_deadlines = pickle.load(handle)
             return list_of_deadlines
         except OSError:
-            print("Could not open/read deadlines file...")
+            # stderr, not stdout: the evaluation harness writes a results table
+            # to stdout and callers parse it, so nothing else may go there.
+            print("Could not open or read the deadlines file {}.".format(filename),
+                  file=sys.stderr)
             exit(1)
 
     def save_deadlines(self, filename: str, deadlines: List[Optional[int]]):
+        """Write one deadline per agent to ``filename`` with a .ddl suffix."""
         with open(filename + ".ddl", 'wb') as handle:
             pickle.dump(deadlines, handle, protocol=pickle.HIGHEST_PROTOCOL)
-        print("successfully saved deadlines...")
+        print("Saved deadlines to {}.ddl".format(filename), file=sys.stderr)
 
     def generate_deadlines(self, deadline_scale: float, group_size: int = 10,
                            malfunction_scale: float = 1) -> List[Optional[int]]:

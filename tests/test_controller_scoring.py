@@ -118,6 +118,7 @@ def evaluate_cases(
     penalty_scale=1.0,
     max_steps=HORIZON,
     replan=None,
+    failure_cost=None,
 ):
     """Run the evaluator and parse its table back off stdout.
 
@@ -132,6 +133,7 @@ def evaluate_cases(
             False,
             question_type,
             ddl,
+            failure_cost=failure_cost,
             penalty_scale=penalty_scale,
             max_steps=max_steps,
             replan=replan or keep_the_plan,
@@ -147,6 +149,7 @@ def run(
     penalty_scale=1.0,
     max_steps=HORIZON,
     replan=None,
+    failure_cost=None,
 ):
     """One test case. Returns ``(row, output)`` for that case."""
     rows, output = evaluate_cases(
@@ -157,6 +160,7 @@ def run(
         penalty_scale,
         max_steps,
         replan,
+        failure_cost,
     )
     return rows[0], output
 
@@ -400,6 +404,59 @@ def test_a_deadline_of_zero_is_charged_in_a_real_run(tmp_path):
     )
     assert row["DDLs met"] == "0"
     assert row["Penalty"] == str(arrival)
+
+
+def test_failure_cost_defaults_to_the_episode_limit(tmp_path):
+    """Leaving it alone changes nothing, and the default is the sensible floor.
+
+    Below the episode limit, failing would cost less than the slowest possible
+    arrival, which would put the incentive back the wrong way round.
+    """
+    ddl = deadline_file(tmp_path, [10, 40])
+    default, _ = run(no_paths, ddl=ddl)
+    spelled_out, _ = run(no_paths, ddl=ddl, failure_cost=HORIZON)
+    # Plan Time is wall clock and never repeats exactly.
+    scored = [column for column in default if column != "Plan Time"]
+    assert {c: default[c] for c in scored} == {c: spelled_out[c] for c in scored}
+
+
+def test_failure_cost_charges_non_arrival_without_running_any_longer(tmp_path):
+    """The point of separating it from the episode limit.
+
+    Raising the limit to make failing hurt also hands every planner more time
+    to succeed, so it cannot pull failing away from arriving slowly. This can:
+    the episode is identical, only the charge for not finishing moves.
+    """
+    deadlines = [10, 40]
+    ddl = deadline_file(tmp_path, deadlines)
+    charge = 10 * HORIZON
+
+    cheap, _ = run(no_paths, ddl=ddl)
+    dear, _ = run(no_paths, ddl=ddl, failure_cost=charge)
+
+    assert cheap["Makespan"] == dear["Makespan"], "the episode ran no longer"
+    assert dear["SIC"] == str(charge * len(deadlines))
+    assert dear["Penalty"] == str(
+        sum(deadline_penalty(charge, deadline) for deadline in deadlines)
+    )
+    assert int(dear["P Score"]) > int(cheap["P Score"])
+
+
+def test_failure_cost_is_charged_only_to_the_agents_that_failed(tmp_path):
+    """Agent 0 walks to its target and pays its arrival time; agent 1 never
+    departs and pays the failure charge."""
+    paths = shortest_paths()
+    arrival = len(paths[0]) - 1
+    charge = 10 * HORIZON
+
+    row, _ = run(
+        lambda agents, rail, m: [paths[0], []],
+        ddl=deadline_file(tmp_path, [HORIZON, HORIZON]),
+        failure_cost=charge,
+    )
+    assert row["Agents done"] == "1"
+    assert row["SIC"] == str(arrival + charge)
+    assert row["Penalty"] == str(deadline_penalty(charge, HORIZON))
 
 
 def test_penalty_scale_multiplies_the_penalty_and_nothing_else(tmp_path):
@@ -663,6 +720,7 @@ def test_the_setup_banner_comes_before_the_table_and_explains_the_score(tmp_path
     assert "Flatland evaluation" in banner
     assert "Question type" in banner
     assert "Penalty scale" in banner
+    assert "Failure charge" in banner
     # The rules a reader needs to interpret the table are stated above it.
     assert "Final SIC" in banner and "P Score" in banner
     assert "level_0/test_0" in banner or "examples/test_0" in banner
@@ -677,6 +735,7 @@ def test_the_banner_leaves_out_what_does_not_apply():
             test_cases=["a/level_0/test_0.pkl"],
             penalty_scale=1.0,
             max_steps=None,
+            failure_cost=None,
             visualiser=None,
             debug=False,
             csv_path=None,

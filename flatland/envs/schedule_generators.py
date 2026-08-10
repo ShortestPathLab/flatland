@@ -58,6 +58,66 @@ class BaseSchedGen(object):
 
 
 
+def episode_horizon(rail: GridTransitionMap, num_agents: int, slack: int = 2) -> int:
+    """How many timesteps a level is worth simulating: its ``max_episode_steps``.
+
+    Purpose
+        A horizon, and nothing else. It answers "how long are we willing to run
+        this?", not "what does failing cost?". Those used to be the same
+        number, which made the limit impossible to tune: raising it so that
+        failure hurt also handed every planner more time to succeed, and the
+        two pulled against each other. What an agent that never arrives costs
+        is now a separate knob, ``evaluator(failure_cost=...)``, leaving this
+        one free to be sized on its own merits.
+
+    Rationale
+        ``height * width`` bounds a single journey. An agent cannot visit more
+        cells than the grid has, so no simple path is longer than that. The
+        obvious alternative, ``height + width``, is a Manhattan bound and is
+        far too tight on a dense network, where a route detours around
+        occupied track instead of heading straight for its target.
+
+        ``num_agents * (height + width)`` allows for congestion. An agent may
+        be held up waiting for the others, and that waiting grows with how many
+        share the track. Waiting *adds* to a journey rather than multiplying
+        it, which is why the two terms are summed and not multiplied.
+
+        ``slack`` then scales the total, because both terms are estimates
+        rather than measurements.
+
+    Concessions
+        This is not a true upper bound and is not trying to be. The worst case
+        for multi-agent path finding is closer to ``num_agents * height *
+        width``, since an agent can in principle be blocked at every point on
+        its route by every other agent. Budgeting for that is quadratic in
+        agent count, because the episode loop is O(horizon * num_agents): a
+        200 agent level would take days to simulate rather than seconds. This
+        deliberately budgets for hard but realistic instead.
+
+        What that costs: on a very dense level a legitimate yet extremely slow
+        solution can be cut off, and the agents still travelling are scored as
+        failures. The trade is accepted on two grounds. An agent needing tens
+        of thousands of timesteps to cross a small grid is not a solution worth
+        rewarding, and since the failure charge is now set separately, cutting
+        one off no longer decides how much failing costs.
+
+        The congestion term is not damped by how much room the network has.
+        ``sparse_schedule_generator`` divides its agent count by the number of
+        cities, on the theory that more cities means more places to wait; a
+        complex rail map has no comparable measure, so this does not. On very
+        dense levels that term dominates, and it is the first thing to damp if
+        this ever needs tightening.
+
+        Finally, this only affects levels generated from here on.
+        ``schedule_from_file`` reads the value baked into each pickle, so
+        existing test cases keep whatever they were built with, and
+        ``evaluator(max_steps=...)`` overrides it without regenerating a thing.
+    """
+    longest_journey = rail.height * rail.width
+    congestion = num_agents * (rail.height + rail.width)
+    return slack * (longest_journey + congestion)
+
+
 def complex_schedule_generator(speed_ratio_map: Optional[Mapping[float, float]] = None,
                                seed: int = 1) -> ScheduleGenerator:
     """
@@ -95,9 +155,7 @@ def complex_schedule_generator(speed_ratio_map: Optional[Mapping[float, float]] 
             speeds = speed_initialization_helper(num_agents, speed_ratio_map, seed=_runtime_seed, np_random=np_random)
         else:
             speeds = [1.0] * len(agents_position)
-        # Compute max number of steps with given schedule
-        extra_time_factor = 8  # Factor to allow for more then minimal time
-        max_episode_steps = int(extra_time_factor * (rail.height + rail.width))
+        max_episode_steps = episode_horizon(rail, num_agents)
 
         return Schedule(agent_positions=agents_position, agent_directions=agents_direction,
                         agent_targets=agents_target, agent_speeds=speeds, agent_malfunction_rates=None,

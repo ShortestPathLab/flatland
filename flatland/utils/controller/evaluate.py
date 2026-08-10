@@ -44,6 +44,7 @@ def evaluator(
     write: Optional[str] = None,
     replan: Optional[Callable[..., Any]] = None,
     max_steps: Optional[int] = None,
+    failure_cost: Optional[int] = None,
 ):
     """Run ``get_path`` against each test case and print a statistics table.
 
@@ -84,8 +85,17 @@ def evaluator(
         harder relative to plain travel time.
     max_steps
         Cap the timesteps per episode. Default: each test case's own limit.
-        Note that unfinished agents are scored at the episode limit, so
-        lowering the cap changes scores.
+        How long a run is willing to simulate, and nothing more: what an agent
+        that never arrives costs is ``failure_cost``. Unfinished agents are
+        charged at ``failure_cost``, which defaults to this, so changing the
+        cap alone still changes scores.
+    failure_cost
+        What one agent that never reaches its target costs, in both cost and
+        penalty. Default: the episode limit, which is the smallest value that
+        keeps failing at least as bad as the slowest possible arrival. Raise it
+        to make failing strictly worse than arriving slowly, rather than merely
+        as bad. Doing it here rather than by raising the episode limit means no
+        episode gets longer and no test case has to be regenerated.
     """
     question = build_question(
         question_type,
@@ -109,6 +119,7 @@ def evaluator(
         test_cases=test_cases,
         penalty_scale=penalty_scale,
         max_steps=max_steps,
+        failure_cost=failure_cost,
         visualiser=vis_options,
         debug=debug,
         csv_path=write,
@@ -130,6 +141,7 @@ def evaluator(
             renderer=renderer,
             penalty_scale=penalty_scale,
             max_steps=max_steps,
+            failure_cost=failure_cost,
             debug=debug,
         )
         statistics.append(statistic)
@@ -167,6 +179,7 @@ def _run_test_case(
     renderer: Renderer,
     penalty_scale: float,
     max_steps: Optional[int],
+    failure_cost: Optional[int],
     debug: bool,
 ):
     """Plan, run and score one test case. Returns its row and its runtime."""
@@ -201,7 +214,7 @@ def _run_test_case(
         )
 
     run_episode(env, question, path_all, statistic, renderer, debug)
-    score_episode(env, statistic, penalty_scale)
+    score_episode(env, statistic, penalty_scale, failure_cost)
     return statistic, planning_seconds + question.revision_seconds
 
 

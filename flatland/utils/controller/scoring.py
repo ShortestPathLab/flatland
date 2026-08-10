@@ -24,9 +24,17 @@ the same boundary the reported ``DDLs met`` count uses, so the two never
 disagree. ``None`` means an agent has no deadline; ``0`` is a real deadline
 that happens to be immediate, not a missing one.
 
-**An agent that never arrives is scored as though it arrived at the episode
-limit**: cost is charged at ``max_episode_steps``, and penalty is *restated*
-by :func:`deadline_penalty` rather than left at whatever it happened to accrue.
+**An agent that never arrives is scored as though it arrived at the failure
+charge**: cost is charged at ``failure_cost``, and penalty is *restated* by
+:func:`deadline_penalty` rather than left at whatever it happened to accrue.
+
+``failure_cost`` defaults to the episode limit, which is the smallest value
+that keeps failing at least as bad as the slowest possible arrival. It is a
+separate knob from the limit because the two want different things: the limit
+is how long we are willing to simulate, and raising it to make failure hurt
+also hands every planner more time to succeed, which pulls the other way. Set
+``failure_cost`` above the limit to make failure strictly worse than any
+arrival, without lengthening a single episode.
 The restatement is the part that is easy to get wrong. The episode loop can
 stop early: once every path is exhausted there is nothing left to simulate, so
 it breaks out. If penalty were left as accrued, a planner could hand back empty
@@ -214,29 +222,37 @@ def score_episode(
     env: "RailEnv",
     statistic: RunStatistics,
     penalty_scale: float,
+    failure_cost: Optional[int] = None,
 ) -> None:
     """Close out an episode: charge the agents that never arrived, then score.
 
-    An agent that never arrived is scored as if it arrived at the episode
-    limit, in *both* counters. Charging the cost but keeping the penalty as
-    accrued is the bug this restatement exists to prevent: the loop can stop
-    early once every path is exhausted, so a planner handing back empty paths
-    would end the episode almost immediately with a near zero penalty, yet pay
-    the same capped cost as one that ran the full episode and failed honestly.
+    An agent that never arrived is scored as if it arrived at ``failure_cost``,
+    in *both* counters. Charging the cost but keeping the penalty as accrued is
+    the bug this restatement exists to prevent: the loop can stop early once
+    every path is exhausted, so a planner handing back empty paths would end
+    the episode almost immediately with a near zero penalty, yet pay the same
+    capped cost as one that ran the full episode and failed honestly.
+
+    ``failure_cost`` defaults to the episode limit. Raise it to make failing
+    strictly worse than arriving slowly; that is what it is for, and unlike
+    raising the episode limit it costs nothing to simulate. Below the limit it
+    would make failing *cheaper* than a slow arrival, which is why the default
+    is the floor rather than something smaller.
 
     Which agents arrived is read from :func:`has_arrived`, never from the
     environment's ``dones``. See that function for why they are not the same
     thing at the end of a full length episode.
     """
-    max_episode_steps = env._max_episode_steps
-    assert max_episode_steps is not None, "the env must be reset before scoring"
+    if failure_cost is None:
+        failure_cost = env._max_episode_steps
+    assert failure_cost is not None, "the env must be reset before scoring"
     for agent_id in range(0, len(env.agents)):
         if has_arrived(env.agents[agent_id]):
             statistic["sum_of_cost"] += statistic["cost"][agent_id]
         else:
-            statistic["sum_of_cost"] += max_episode_steps
+            statistic["sum_of_cost"] += failure_cost
             statistic["penalty"][agent_id] = deadline_penalty(
-                max_episode_steps, env.agents[agent_id].deadline
+                failure_cost, env.agents[agent_id].deadline
             )
     statistic["sic_final"] = final_sic(
         statistic["sum_of_cost"], statistic["penalty"], penalty_scale

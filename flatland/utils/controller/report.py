@@ -132,6 +132,7 @@ def setup_lines(
     test_cases: Sequence[str],
     penalty_scale: float,
     max_steps: Optional[int],
+    failure_cost: Optional[int],
     visualiser: Optional[VisualiserOptions],
     debug: bool,
     csv_path: Optional[str],
@@ -153,6 +154,12 @@ def setup_lines(
             "{} timesteps (overridden)".format(fmt(max_steps))
             if max_steps is not None
             else "each test case's own limit",
+        ),
+        (
+            "Failure charge",
+            "{} per agent that never arrives".format(fmt(failure_cost))
+            if failure_cost is not None
+            else "the episode limit, per agent that never arrives",
         ),
     ]
     if late:
@@ -183,7 +190,7 @@ def setup_lines(
         ]
     scoring += [
         ("unfinished", "an agent that never arrives is scored as if it arrived"),
-        ("", "at the episode limit, in both counters alike"),
+        ("", "at the failure charge above, in both counters alike"),
         ("SIC", "sum of cost over all agents"),
         (
             "Final SIC",

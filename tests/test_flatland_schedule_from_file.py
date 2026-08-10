@@ -1,10 +1,12 @@
+from types import SimpleNamespace
+
 from test_utils import create_and_save_env
 
 from flatland.envs.rail_env import RailEnv
 from flatland.envs.rail_generators import sparse_rail_generator, random_rail_generator, complex_rail_generator, \
     rail_from_file
 from flatland.envs.schedule_generators import sparse_schedule_generator, random_schedule_generator, \
-    complex_schedule_generator, schedule_from_file
+    complex_schedule_generator, episode_horizon, schedule_from_file
 
 
 def test_schedule_from_file_sparse():
@@ -122,7 +124,30 @@ def test_schedule_from_file_complex():
     assert complex_env_from_file.get_num_agents() == 10
 
     # Assert max steps is correct.
-    # complex_schedule_generator uses 8 * (height + width) = 8 * (30 + 30) = 480.
-    # (1350 is what RandomSchedGen's 1.5 * height * width gives, and was copied from the
-    # random test above -- it never matched the complex generator's formula.)
-    assert complex_env_from_file._max_episode_steps == 480
+    # complex_schedule_generator takes this from episode_horizon(), which on a
+    # 30x30 grid with 10 agents gives 2 * (30*30 + 10*(30+30)) = 3000. See that
+    # function for why it is shaped the way it is.
+    assert complex_env_from_file._max_episode_steps == 3000
+    assert complex_env_from_file._max_episode_steps == episode_horizon(
+        complex_env_from_file.rail, complex_env_from_file.get_num_agents())
+
+
+def test_episode_horizon_adds_congestion_rather_than_multiplying_by_it():
+    """The horizon is a journey bound plus a waiting allowance.
+
+    Agents must add rather than multiply. The episode loop is
+    O(horizon * num_agents), so a horizon that itself scales with agent count
+    makes simulation quadratic, which is what makes a dense level unrunnable
+    rather than merely slow. See episode_horizon() for the full rationale.
+    """
+    grid = SimpleNamespace(height=30, width=30)
+
+    # The journey bound stands on its own, even for a single agent.
+    assert episode_horizon(grid, 1) == 2 * (30 * 30 + 1 * 60)
+    assert episode_horizon(grid, 10) == 2 * (30 * 30 + 10 * 60)
+
+    ten, twenty = episode_horizon(grid, 10), episode_horizon(grid, 20)
+    assert twenty - ten == 10 * 2 * 60, "each extra agent adds a fixed allowance"
+    assert twenty < 2 * ten, "doubling the agents must not double the horizon"
+
+    assert episode_horizon(grid, 10, slack=1) * 2 == ten

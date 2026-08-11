@@ -26,7 +26,7 @@ from flatland.envs.malfunction_generators import malfunction_from_file
 from flatland.envs.rail_env import RailEnv
 from flatland.envs.rail_env_shortest_paths import get_shortest_paths
 from flatland.envs.rail_generators import rail_from_file
-from flatland.envs.schedule_generators import schedule_from_file
+from flatland.envs.schedule_generators import episode_horizon, schedule_from_file
 from flatland.utils.controller import (
     build_question,
     evaluator,
@@ -457,6 +457,34 @@ def test_failure_cost_is_charged_only_to_the_agents_that_failed(tmp_path):
     assert row["Agents done"] == "1"
     assert row["SIC"] == str(arrival + charge)
     assert row["Penalty"] == str(deadline_penalty(charge, HORIZON))
+
+
+def test_the_episode_limit_is_recomputed_at_evaluation_time(tmp_path):
+    """TEMPORARY(horizon-at-eval). Delete with the block of that name.
+
+    With no ``max_steps`` given, the limit recorded in the test case is ignored
+    and ``episode_horizon()`` is used instead, so levels built by different
+    generators are scored under one rule. The example level records 96; its 8x8
+    grid with 2 agents computes 192.
+
+    Neither agent moves here, so every agent is charged the limit and SIC is
+    exactly twice it.
+    """
+    env = _load_env()
+    computed = episode_horizon(env.rail, env.get_num_agents())
+    assert computed != env._max_episode_steps, "the recorded limit already matches"
+
+    row, output = run(no_paths, ddl=deadline_file(tmp_path, [10, 40]), max_steps=None)
+
+    assert row["SIC"] == str(computed * env.get_num_agents())
+    assert "computed per test case by episode_horizon()" in output
+
+
+def test_an_explicit_max_steps_still_wins(tmp_path):
+    """The override has to keep working while the above is in place."""
+    row, output = run(no_paths, ddl=deadline_file(tmp_path, [10, 40]), max_steps=40)
+    assert row["SIC"] == str(40 * 2)
+    assert "40 timesteps (overridden)" in output
 
 
 def test_penalty_scale_multiplies_the_penalty_and_nothing_else(tmp_path):

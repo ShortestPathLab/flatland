@@ -9,7 +9,9 @@ import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Union
 
-from .environment import load_test_case
+from flatland.envs.schedule_generators import episode_horizon
+
+from .environment import EpisodeLimit, load_test_case
 from .episode import run_episode
 from .options import VisualiserOptions
 from .printing import dprint
@@ -43,7 +45,7 @@ def evaluator(
     mute: bool = False,
     write: Optional[str] = None,
     replan: Optional[Callable[..., Any]] = None,
-    max_steps: Optional[int] = None,
+    max_steps: Optional[EpisodeLimit] = None,
     failure_cost: Optional[int] = None,
 ):
     """Run ``get_path`` against each test case and print a statistics table.
@@ -84,11 +86,14 @@ def evaluator(
         1.0 makes a late timestep cost double. Raise it to punish lateness
         harder relative to plain travel time.
     max_steps
-        Cap the timesteps per episode. Default: each test case's own limit.
-        How long a run is willing to simulate, and nothing more: what an agent
-        that never arrives costs is ``failure_cost``. Unfinished agents are
-        charged at ``failure_cost``, which defaults to this, so changing the
-        cap alone still changes scores.
+        The timestep limit per episode: an integer, or a callable given
+        ``(rail, num_agents)`` that works one out from each level. How long a
+        run is willing to simulate, and nothing more; what an agent that never
+        arrives costs is ``failure_cost``. Since ``failure_cost`` defaults to
+        this, changing the limit alone still changes scores.
+
+        Left unset it is currently ``episode_horizon``, not the limit recorded
+        in each test case. See TEMPORARY(horizon-at-eval) in the body.
     failure_cost
         What one agent that never reaches its target costs, in both cost and
         penalty. Default: the episode limit, which is the smallest value that
@@ -97,6 +102,26 @@ def evaluator(
         as bad. Doing it here rather than by raising the episode limit means no
         episode gets longer and no test case has to be regenerated.
     """
+    # TEMPORARY(horizon-at-eval): work the episode limit out here rather than
+    # trusting the one recorded in each test case. Levels carry limits from
+    # three different generator formulas, and older files carry whatever their
+    # generator produced on the day, so scoring them all alike means deriving
+    # the limit from the level instead of reading it back. episode_horizon() is
+    # that one rule.
+    #
+    # Two things to know while this is in place. Scores are not comparable with
+    # runs made before it, because the limit moves: the example level records
+    # 96 and computes 192. And failure_cost defaults to the episode limit, so
+    # what a non-arriving agent costs moves with it; pass failure_cost
+    # explicitly to hold that still.
+    #
+    # To remove: delete this block. An explicit max_steps= already takes
+    # precedence over it, and the callable handling it leans on
+    # (environment.load_test_case, report._describe_episode_limit) stands on
+    # its own. Delete the test of the same name in tests/ along with it.
+    if max_steps is None:
+        max_steps = episode_horizon
+
     question = build_question(
         question_type,
         get_path=get_path,
@@ -178,7 +203,7 @@ def _run_test_case(
     question,
     renderer: Renderer,
     penalty_scale: float,
-    max_steps: Optional[int],
+    max_steps: Optional[EpisodeLimit],
     failure_cost: Optional[int],
     debug: bool,
 ):

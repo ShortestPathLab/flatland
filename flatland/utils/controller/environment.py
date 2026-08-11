@@ -1,6 +1,6 @@
 """Loading a test case into a rail environment."""
 
-from typing import Optional
+from typing import Callable, Optional, Union
 
 from flatland.core.env_observation_builder import DummyObservationBuilder
 from flatland.envs.malfunction_generators import malfunction_from_file
@@ -10,16 +10,28 @@ from flatland.envs.schedule_generators import schedule_from_file
 
 __all__ = ["load_test_case"]
 
+#: An episode limit, or a rule for working one out from the level itself.
+#: The callable is passed ``(rail, num_agents)``, which is the signature
+#: :func:`flatland.envs.schedule_generators.episode_horizon` already has.
+EpisodeLimit = Union[int, Callable[..., int]]
+
 
 def load_test_case(
-    test_case: str, with_malfunctions: bool, max_steps: Optional[int] = None
+    test_case: str,
+    with_malfunctions: bool,
+    max_steps: Optional[EpisodeLimit] = None,
 ) -> RailEnv:
     """Build and reset the environment for one test case file.
 
-    ``max_steps`` overrides the episode limit recorded in the file. It has to
-    be applied after the reset, never before: ``reset()`` takes
-    ``_max_episode_steps`` from the schedule generator, so a cap set any
-    earlier is silently overwritten.
+    ``max_steps`` overrides the episode limit recorded in the file. Pass an
+    integer to set it directly, or a callable to derive it from the level: the
+    callable is given ``(rail, num_agents)`` and its result is used, which is
+    how one rule can be applied to levels whose recorded limits came from
+    different generators.
+
+    Either way the override has to be applied after the reset, never before:
+    ``reset()`` takes ``_max_episode_steps`` from the schedule generator, so a
+    limit set any earlier is silently overwritten.
     """
     env = RailEnv(
         width=1,
@@ -37,7 +49,9 @@ def load_test_case(
         obs_builder_object=DummyObservationBuilder(),
     )
     env.reset()
-    if max_steps is not None:
+    if callable(max_steps):
+        env._max_episode_steps = max_steps(env.rail, env.get_num_agents())
+    elif max_steps is not None:
         env._max_episode_steps = max_steps
     assert (
         env._max_episode_steps is not None

@@ -127,6 +127,22 @@ def summary_row(statistics: Sequence[RunStatistics], runtime: float) -> List[str
     ]
 
 
+def _describe_episode_limit(max_steps) -> str:
+    """One line for the banner: where each episode's timestep limit comes from.
+
+    A callable derives the limit from each level, so there is no single number
+    to print here. The resolved value for a given test case appears in the
+    debug trace.
+    """
+    if callable(max_steps):
+        return "computed per test case by {}()".format(
+            getattr(max_steps, "__name__", "a supplied rule")
+        )
+    if max_steps is not None:
+        return "{} timesteps (overridden)".format(fmt(max_steps))
+    return "each test case's own limit"
+
+
 def setup_lines(
     question,
     test_cases: Sequence[str],
@@ -149,12 +165,7 @@ def setup_lines(
     config = [
         ("Question type", "{}, {}".format(question.number, question.blurb)),
         ("Test cases", fmt(len(test_cases))),
-        (
-            "Episode limit",
-            "{} timesteps (overridden)".format(fmt(max_steps))
-            if max_steps is not None
-            else "each test case's own limit",
-        ),
+        ("Episode limit", _describe_episode_limit(max_steps)),
         (
             "Failure charge",
             "{} per agent that never arrives".format(fmt(failure_cost))

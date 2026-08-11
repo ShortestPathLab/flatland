@@ -108,10 +108,14 @@ def episode_horizon(rail: GridTransitionMap, num_agents: int, slack: int = 2) ->
         dense levels that term dominates, and it is the first thing to damp if
         this ever needs tightening.
 
-        Finally, this only affects levels generated from here on.
-        ``schedule_from_file`` reads the value baked into each pickle, so
-        existing test cases keep whatever they were built with, and
-        ``evaluator(max_steps=...)`` overrides it without regenerating a thing.
+        Finally, a level records the limit it was generated with, and
+        ``schedule_from_file`` reads that value back, so changing this function
+        does not by itself change how an existing test case is scored. The
+        evaluation harness currently calls this function again at scoring time
+        rather than trusting the recorded value, which is what lets one rule
+        cover levels built by different generators; see
+        TEMPORARY(horizon-at-eval) in ``flatland.utils.controller.evaluate``.
+        ``evaluator(max_steps=...)`` overrides both.
     """
     longest_journey = rail.height * rail.width
     congestion = num_agents * (rail.height + rail.width)

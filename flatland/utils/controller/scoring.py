@@ -13,9 +13,11 @@ for as long as that agent has not yet reached its target:
                     onwards. Question type 3 only: there are no deadlines in
                     question types 1 and 2, so penalty stays zero throughout.
 
-A late agent therefore pays for each late timestep twice, once in each counter.
-That is deliberate: lateness is meant to hurt roughly double what ordinary
-travel time does. ``penalty_scale`` tilts that ratio further if you want it.
+A late timestep is therefore charged in both counters, and ``penalty_scale``
+weights the second one. At the default of 2 a late timestep costs 3 in all:
+one in cost, two in penalty. That is what the assignment specification asks
+for, where ``penalty`` is ``2 * total_delayed_timesteps`` added on top of a
+sum of individual costs that already counts those timesteps once.
 
 A deadline of ``D`` is a budget of ``D`` timesteps of travel, so an agent that
 arrives at ``T`` owes ``max(0, T - D)``, which is exactly the number of
@@ -38,7 +40,7 @@ The three reported numbers:
 
     ``SIC``        ``sum(cost)``, the sum of individual costs
     ``Final SIC``  ``SIC + penalty_scale * sum(penalty)``
-    ``P Score``    ``Final SIC / number of agents``, rounded down
+    ``P Score``    ``Final SIC / number of agents``, exactly, not rounded
 
 All three are costs, so lower is better.
 """
@@ -93,7 +95,7 @@ RunStatistics = TypedDict(
         "penalty": List[int],
         # A scalar: sum_of_cost + penalty_scale * sum(penalty).
         "sic_final": int,
-        "p": int,
+        "p": float,
     },
 )
 
@@ -161,9 +163,14 @@ def final_sic(
     return sum_of_cost + round(penalty_scale * sum(penalties))
 
 
-def p_score(sic: int, num_agents: int) -> int:
-    """``P Score``: ``Final SIC`` per agent, rounded down. Lower is better."""
-    return int(sic / num_agents)
+def p_score(sic: int, num_agents: int) -> float:
+    """``P Score``: ``Final SIC`` per agent. Lower is better.
+
+    Not rounded. The assignment specification divides exactly, and this feeds
+    a ratio against a reference score, so truncating here would bias every
+    comparison by up to a whole point.
+    """
+    return sic / num_agents
 
 
 def tally_timestep(

@@ -39,7 +39,7 @@ def evaluator(
     ddl: Optional[List[str]] = None,
     ddl_scale: float = 0.2,
     save_pscore: Optional[str] = None,
-    penalty_scale: float = 1.0,
+    penalty_scale: float = 2,
     mute: bool = False,
     write: Optional[str] = None,
     replan: Optional[Callable[..., Any]] = None,
@@ -80,8 +80,10 @@ def evaluator(
         ``sic_final = sum_of_cost + penalty_scale * sum(penalty)``. Question
         type 3 only. Every timestep an agent spends past its deadline without
         having arrived already costs 1 in ``sum_of_cost``, so the default of
-        1.0 makes a late timestep cost double. Raise it to punish lateness
-        harder relative to plain travel time.
+        2 makes a late timestep cost 3 in all. That is the weight the
+        assignment specification gives it, where ``penalty`` is
+        ``2 * total_delayed_timesteps`` on top of a sum of individual costs
+        that already counts those timesteps once.
     max_steps
         Cap the timesteps per episode. Default: each test case's own limit.
         Note that unfinished agents are scored at the episode limit, so
@@ -118,7 +120,7 @@ def evaluator(
 
     statistics: List[RunStatistics] = []
     runtimes: List[float] = []
-    pscores: Dict[str, int] = {}
+    pscores: Dict[str, float] = {}
     out = open(write, "w+", 1) if write is not None else None
 
     for index, test_case in enumerate(test_cases):
@@ -149,7 +151,7 @@ def evaluator(
 
     if save_pscore:
         if statistics:
-            pscores["summary"] = int(
+            pscores["summary"] = (
                 sum(s["sic_final"] for s in statistics)
                 / sum(s["No. of agents"] for s in statistics)
             )

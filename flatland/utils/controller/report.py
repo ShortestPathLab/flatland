@@ -123,7 +123,7 @@ def summary_row(statistics: Sequence[RunStatistics], runtime: float) -> List[str
         fmt(sum(s["time_step"] for s in statistics)) + " (sum)",
         fmt(sum(sum(s["penalty"]) for s in statistics)) + " (sum)",
         fmt(total_sic_final) + " (sum)",
-        (fmt(int(total_sic_final / total_agents)) if total_agents else "-") + " (final)",
+        (fmt(total_sic_final / total_agents) if total_agents else "-") + " (final)",
     ]
 
 
@@ -191,7 +191,7 @@ def setup_lines(
             if late
             else "SIC, as there are no deadlines to miss in this question",
         ),
-        ("P Score", "Final SIC / number of agents, rounded down"),
+        ("P Score", "Final SIC / number of agents, not rounded"),
     ]
     label_width = max(len(label) for label, _ in scoring)
     lines += ["  {:{}}  {}".format(label, label_width, text) for label, text in scoring]

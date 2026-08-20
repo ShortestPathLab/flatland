@@ -121,8 +121,13 @@ def evaluate_cases(
 ):
     """Run the evaluator and parse its table back off stdout.
 
+    Most tests pin ``penalty_scale`` at 1 so their arithmetic is about the
+    counters rather than the weighting. Pass ``None`` to leave it unset and get
+    whatever the harness ships as its default.
+
     Returns ``(rows, output)``, where the last row is always the summary.
     """
+    weighting = {} if penalty_scale is None else {"penalty_scale": penalty_scale}
     buf = io.StringIO()
     with redirect_stdout(buf):
         evaluator(
@@ -132,8 +137,8 @@ def evaluate_cases(
             False,
             question_type,
             ddl,
-            penalty_scale=penalty_scale,
             max_steps=max_steps,
+            **weighting,
             replan=replan or keep_the_plan,
         )
     output = buf.getvalue()
@@ -287,9 +292,16 @@ def test_final_sic_weights_only_the_penalty():
     assert final_sic(100, [3, 4], 2.0) == 114
 
 
-def test_p_score_is_cost_per_agent_rounded_down():
-    assert p_score(101, 2) == 50
+def test_p_score_is_cost_per_agent_and_is_not_rounded():
+    """P divides exactly.
+
+    The assignment specification divides exactly, and P feeds a ratio against a
+    reference score, so truncating here would bias every comparison by up to a
+    whole point.
+    """
     assert p_score(100, 2) == 50
+    assert p_score(101, 2) == 50.5
+    assert p_score(100, 3) == 100 / 3
 
 
 def test_a_fresh_statistics_row_starts_at_zero():
@@ -400,6 +412,21 @@ def test_a_deadline_of_zero_is_charged_in_a_real_run(tmp_path):
     )
     assert row["DDLs met"] == "0"
     assert row["Penalty"] == str(arrival)
+
+
+def test_the_shipped_penalty_scale_matches_the_specification(tmp_path):
+    """A late timestep costs 3 in all: one in cost, two in penalty.
+
+    The specification adds ``penalty = 2 * total_delayed_timesteps`` on top of a
+    sum of individual costs that already counts those timesteps once. The
+    default has to carry that weight on its own, because ``remote_evaluator``,
+    which is the graded path, never passes one.
+    """
+    assert inspect.signature(evaluator).parameters["penalty_scale"].default == 2
+
+    row, output = run(no_paths, ddl=deadline_file(tmp_path, [10, 40]), penalty_scale=None)
+    assert int(row["Final SIC"]) == int(row["SIC"]) + 2 * int(row["Penalty"])
+    assert "Penalty scale : 2" in output
 
 
 def test_penalty_scale_multiplies_the_penalty_and_nothing_else(tmp_path):
@@ -638,7 +665,7 @@ def test_the_summary_row_totals_every_test_case(tmp_path):
 
     total_agents = sum(int(row["Total agents"]) for row in per_case)
     total_final = sum(int(row["Final SIC"]) for row in per_case)
-    assert summary["P Score"] == "{} (final)".format(int(total_final / total_agents))
+    assert summary["P Score"] == "{} (final)".format(fmt(total_final / total_agents))
 
 
 def test_no_f_score_is_reported_anywhere(tmp_path):
@@ -651,7 +678,7 @@ def test_no_f_score_is_reported_anywhere(tmp_path):
     assert "baseline_pscore" not in inspect.signature(evaluator).parameters
 
     row, output = run(no_paths, ddl=deadline_file(tmp_path, [10, 10]))
-    int(row["P Score"])  # a bare integer, not "94(0.8)"
+    float(row["P Score"])  # a bare number, not "94(0.8)"
     assert "(" not in row["P Score"]
     assert "f score" not in output.lower()
 

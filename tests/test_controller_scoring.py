@@ -227,10 +227,11 @@ def test_deadline_penalty_is_the_closed_form_of_the_per_timestep_rule():
     """The two ways of counting lateness must never disagree.
 
     The episode loop ticks penalty one timestep at a time with
-    ``accrues_penalty``; anything scoring an agent that never arrived uses the
-    closed form ``deadline_penalty``. If they drift apart, an agent's score
-    starts depending on whether the episode happened to run to completion,
-    which is exactly the class of bug this module is arranged to prevent.
+    ``accrues_penalty``, and what an arriving agent ends up owing is that tally.
+    ``deadline_penalty`` states the same quantity in closed form, which is what
+    the reported ``DDLs met`` boundary and every assertion here are written
+    against. If the two drift apart, the printed penalty stops meaning
+    "timesteps late" and nothing else in the file would catch it.
     """
     for deadline in (None, 0, 1, 5, 20):
         for arrival in range(0, 30):
@@ -333,21 +334,28 @@ def test_giving_up_early_scores_the_same_as_failing_slowly(tmp_path):
     assert staller["Agents done"] == "0"
     # The episodes really did run for different lengths ...
     assert int(quitter["Makespan"]) < int(staller["Makespan"])
-    # ... and it made no difference to any scored quantity.
+    # ... and it made no difference to any scored quantity. The staller spent
+    # most of the horizon past both deadlines, so this only holds because the
+    # accrued penalty is dropped rather than carried into the score.
+    assert quitter["Penalty"] == "0"
     for column in ("SIC", "Penalty", "Final SIC", "P Score"):
         assert quitter[column] == staller[column], column
 
 
-def test_an_agent_that_never_arrives_is_scored_at_the_episode_limit(tmp_path):
-    """Both counters are charged as though the agent arrived at the limit."""
+def test_an_agent_that_never_arrives_costs_the_limit_and_nothing_else(tmp_path):
+    """Cost is charged at the episode limit and the penalty is dropped.
+
+    Lateness belongs to an arrival and there was none, so the specification
+    prices failure in a single term, T_max for each failed agent, and adds no
+    delay on top of it. Both deadlines here are well inside the horizon, so an
+    implementation that kept the accrued delay would report 70 rather than 0.
+    """
     deadlines = [10, 40]
     row, _ = run(no_paths, ddl=deadline_file(tmp_path, deadlines))
 
     assert row["SIC"] == str(HORIZON * len(deadlines))
-    assert row["Penalty"] == str(
-        sum(deadline_penalty(HORIZON, d) for d in deadlines)
-    )
-    assert row["Final SIC"] == str(int(row["SIC"]) + int(row["Penalty"]))
+    assert row["Penalty"] == "0"
+    assert row["Final SIC"] == row["SIC"]
 
 
 def test_cost_is_arrival_time_and_lateness_is_charged_on_top(tmp_path):
@@ -424,15 +432,28 @@ def test_the_shipped_penalty_scale_matches_the_specification(tmp_path):
     """
     assert inspect.signature(evaluator).parameters["penalty_scale"].default == 2
 
-    row, output = run(no_paths, ddl=deadline_file(tmp_path, [10, 40]), penalty_scale=None)
+    # Agents that arrive late, since a failed agent owes no penalty to weight.
+    paths = shortest_paths()
+    plan = [paths[0], waiting_at_the_start(paths[1], 4)]
+    row, output = run(
+        lambda agents, rail, m: plan,
+        ddl=deadline_file(tmp_path, [5, 5]),
+        penalty_scale=None,
+    )
+    assert int(row["Penalty"]) > 0
     assert int(row["Final SIC"]) == int(row["SIC"]) + 2 * int(row["Penalty"])
     assert "Penalty scale : 2" in output
 
 
 def test_penalty_scale_multiplies_the_penalty_and_nothing_else(tmp_path):
-    ddl = deadline_file(tmp_path, [10, 40])
-    single, _ = run(no_paths, ddl=ddl, penalty_scale=1.0)
-    double, _ = run(no_paths, ddl=ddl, penalty_scale=2.0)
+    paths = shortest_paths()
+    plan = [paths[0], waiting_at_the_start(paths[1], 4)]
+    planner = lambda agents, rail, m: plan
+    ddl = deadline_file(tmp_path, [5, 5])
+    single, _ = run(planner, ddl=ddl, penalty_scale=1.0)
+    double, _ = run(planner, ddl=ddl, penalty_scale=2.0)
+
+    assert int(single["Penalty"]) > 0
 
     assert single["SIC"] == double["SIC"]
     assert single["Penalty"] == double["Penalty"]

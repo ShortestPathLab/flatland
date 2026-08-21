@@ -26,15 +26,19 @@ the same boundary the reported ``DDLs met`` count uses, so the two never
 disagree. ``None`` means an agent has no deadline; ``0`` is a real deadline
 that happens to be immediate, not a missing one.
 
-**An agent that never arrives is scored as though it arrived at the episode
-limit**: cost is charged at ``max_episode_steps``, and penalty is *restated*
-by :func:`deadline_penalty` rather than left at whatever it happened to accrue.
-The restatement is the part that is easy to get wrong. The episode loop can
-stop early: once every path is exhausted there is nothing left to simulate, so
-it breaks out. If penalty were left as accrued, a planner could hand back empty
-paths, end the episode at timestep 2 with a near-zero penalty, and still pay
-only the same capped cost as a planner that ran the full episode and failed
-honestly. Giving up would score strictly better than trying. It must not.
+**An agent that never arrives costs ``max_episode_steps`` and nothing else.**
+Its cost is charged at the limit and its penalty is *discarded*, not kept at
+whatever it happened to accrue while it was still running. Lateness is a
+property of an arrival, and an agent that never arrives has none to be late
+for; the specification prices failure in one term and does not add delay to it.
+
+Discarding rather than keeping is the part that is easy to get wrong. The
+episode loop can stop early: once every path is exhausted there is nothing
+left to simulate, so it breaks out. If the accrued penalty were kept, a planner
+could hand back empty paths, end the episode at timestep 2 having accrued
+almost nothing, and pay less than a planner that ran the full episode and
+failed honestly. Giving up would score better than trying. It must not, so
+what a failed agent costs cannot depend on when the episode happened to end.
 
 The three reported numbers:
 
@@ -224,12 +228,12 @@ def score_episode(
 ) -> None:
     """Close out an episode: charge the agents that never arrived, then score.
 
-    An agent that never arrived is scored as if it arrived at the episode
-    limit, in *both* counters. Charging the cost but keeping the penalty as
-    accrued is the bug this restatement exists to prevent: the loop can stop
-    early once every path is exhausted, so a planner handing back empty paths
-    would end the episode almost immediately with a near zero penalty, yet pay
-    the same capped cost as one that ran the full episode and failed honestly.
+    An agent that never arrived costs the episode limit and nothing more. Its
+    accrued penalty is dropped, because lateness belongs to an arrival and
+    there was none. Dropping it is what stops the charge depending on when the
+    episode ended: the loop breaks out early once every path is exhausted, so a
+    planner handing back empty paths accrues almost no penalty, and keeping
+    that would make giving up cheaper than failing honestly.
 
     Which agents arrived is read from :func:`has_arrived`, never from the
     environment's ``dones``. See that function for why they are not the same
@@ -242,9 +246,9 @@ def score_episode(
             statistic["sum_of_cost"] += statistic["cost"][agent_id]
         else:
             statistic["sum_of_cost"] += max_episode_steps
-            statistic["penalty"][agent_id] = deadline_penalty(
-                max_episode_steps, env.agents[agent_id].deadline
-            )
+            # Dropped, not kept: see the note above on why this cannot be left
+            # at whatever the agent accrued before the episode ended.
+            statistic["penalty"][agent_id] = 0
     statistic["sic_final"] = final_sic(
         statistic["sum_of_cost"], statistic["penalty"], penalty_scale
     )

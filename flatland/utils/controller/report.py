@@ -182,8 +182,8 @@ def setup_lines(
             ("", "arriving at T with deadline D therefore owes max(0, T - D)"),
         ]
     scoring += [
-        ("unfinished", "an agent that never arrives is scored as if it arrived"),
-        ("", "at the episode limit, in both counters alike"),
+        ("unfinished", "an agent that never arrives costs the episode limit and"),
+        ("", "nothing else; it accrues no penalty, however late it was"),
         ("SIC", "sum of cost over all agents"),
         (
             "Final SIC",
